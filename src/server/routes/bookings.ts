@@ -10,7 +10,9 @@ import { requirePermission } from '../permissions.js';
 import { prisma } from '../prisma.js';
 import { runAutomations } from '../automations.js';
 import { withTrackingCode } from '../ids.js';
-import { ORDER_RIDERS, serializeOrder, type OrderWithRider } from '../serialize.js';
+import { ORDER_RIDERS, serializeOrder, serializePayment, type OrderWithRider } from '../serialize.js';
+import { can } from '../../capabilities.js';
+import { OFFICE_ADDRESS } from '../../brand.js';
 import { isRegion, REGION_NAMES } from '../../regions.js';
 import { quote, sizeForWeight } from '../../pricing.js';
 import { currentRule } from './pricing.js';
@@ -307,6 +309,149 @@ bookingsRouter.post('/', publicWriteLimit, async (req, res) => {
   });
 
   res.status(201).json(bookingResponse(created.booking, settled));
+});
+
+/* ---------------------------------------------------------------------------
+   COUNTER BOOKING — staff book a parcel that is already on the office scale.
+
+   A walk-in, or somebody who rang and then brought it in. The parcel skips
+   the collection leg entirely, so it is created at `at_office`, weighed, and
+   priced from the scale in one step -- there is no estimate to confirm later.
+
+   `payment` decides who pays and when:
+     cash | momo  the sender pays at the counter. A payment row is written and
+                  the automation pass releases it to `paid` straight away.
+     recipient    nothing is taken now. The recipient is sent the same bill a
+                  weighed online booking gets, and the parcel waits at the
+                  office like any other unpaid one.
+
+   No new SMS is sent for a counter-paid parcel. The sender is standing at the
+   desk holding the printed receipt, and the dispatch text still goes to both
+   ends when it boards.
+   --------------------------------------------------------------------------- */
+const COUNTER_PAYMENTS = ['cash', 'momo', 'recipient'] as const;
+type CounterPayment = (typeof COUNTER_PAYMENTS)[number];
+
+bookingsRouter.post('/counter', requireAdmin, requirePermission('orders:write'), async (req, res) => {
+  const b = req.body ?? {};
+  const admin = req.admin!;
+
+  const senderName = text(b.senderName, LIMITS.name);
+  const senderPhone = text(b.senderPhone, LIMITS.phone);
+  const recipientName = text(b.recipientName, LIMITS.name);
+  const recipientPhone = text(b.recipientPhone, LIMITS.phone);
+  if (!senderName || !senderPhone) {
+    return res.status(400).json({ error: "The sender's name and phone number are required" });
+  }
+  if (!recipientName || !recipientPhone) {
+    return res.status(400).json({ error: "The recipient's name and phone number are required" });
+  }
+  if (!isRegion(b.destinationRegion)) {
+    return res.status(400).json({ error: 'Choose a region we deliver to', allowed: REGION_NAMES });
+  }
+  const dropoff = text(b.dropoffAddress, LIMITS.address);
+  if (!dropoff) {
+    return res.status(400).json({ error: 'Say which town or station the recipient collects from' });
+  }
+  const description = optionalText(b.packageDescription, LIMITS.description);
+  if (description === null) {
+    return res.status(400).json({ error: `The description must be under ${LIMITS.description} characters` });
+  }
+  const weightKg = bounded(b.actualWeightKg, 0.01, 100);
+  if (weightKg === null) {
+    return res.status(400).json({
+      error: Number(b.actualWeightKg) > 100 ? 'Over 100kg needs to be handled by arrangement' : 'Enter the weight from the scale',
+    });
+  }
+  const payment = b.payment as CounterPayment;
+  if (!COUNTER_PAYMENTS.includes(payment)) {
+    return res.status(400).json({ error: 'Choose how it is being paid' });
+  }
+  if (payment !== 'recipient' && !can(admin.role, 'payments:write')) {
+    return res.status(403).json({ error: 'Your role cannot take payments. Choose "Recipient pays" or ask a colleague.' });
+  }
+
+  let rule;
+  try {
+    rule = await currentRule();
+  } catch {
+    return res.status(500).json({ error: 'Pricing is not configured' });
+  }
+  const priced = quote(weightKg, rule).total;
+  const now = new Date();
+  const paidNow = payment !== 'recipient';
+
+  const created = await prisma.$transaction(async (tx) => {
+    const order = await withTrackingCode((trackingCode) =>
+      tx.order.create({
+        data: {
+          trackingCode,
+          senderName,
+          senderPhone: storablePhone(senderPhone),
+          pickupAddress: `${OFFICE_ADDRESS} (brought to the office)`,
+          recipientName,
+          recipientPhone: storablePhone(recipientPhone),
+          dropoffAddress: dropoff,
+          destinationRegion: b.destinationRegion,
+          packageSize: sizeForWeight(weightKg),
+          packageWeightKg: weightKg,
+          actualWeightKg: weightKg,
+          packageDescription: description ?? 'Parcel',
+          scheduledPickupAt: now,
+          priceAmount: priced,
+          priceConfirmedAt: now,
+          currency: rule.currency,
+          status: 'at_office',
+          paymentStatus: paidNow ? 'paid' : 'pending',
+          payer: paidNow ? 'sender' : 'recipient',
+          paymentTiming: paidNow ? 'prepaid' : 'on_delivery',
+        },
+        include: ORDER_RIDERS,
+      })
+    );
+
+    await tx.statusHistory.create({
+      data: {
+        orderId: order.id,
+        status: 'at_office',
+        note: `Booked at the counter and weighed at ${weightKg}kg — ${rule.currency} ${(priced / 100).toFixed(2)}`,
+        changedByAdminId: admin.id,
+        changedByName: admin.name,
+      },
+    });
+
+    if (paidNow) {
+      await tx.payment.create({
+        data: {
+          orderId: order.id,
+          amount: priced,
+          currency: rule.currency,
+          provider: 'manual',
+          status: 'success',
+          paidAt: now,
+          recordedByAdminId: admin.id,
+          note: payment === 'cash' ? 'Cash at the counter' : 'MoMo at the counter',
+        },
+      });
+    } else {
+      await queueNotification(tx, 'payment_request', order);
+    }
+
+    return order;
+  });
+
+  await runAutomations();
+
+  const settled = await prisma.order.findUnique({
+    where: { id: created.id },
+    include: { ...ORDER_RIDERS, payments: { orderBy: { createdAt: 'asc' } } },
+  });
+
+  res.status(201).json({
+    success: true,
+    order: serializeOrder(settled!),
+    payments: settled!.payments.map(serializePayment),
+  });
 });
 
 /* ---------------------------------------------------------------------------
