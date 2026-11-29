@@ -608,3 +608,20 @@ body {
   .gd-tour-spot { transition: none !important; }
   .gd-tour-card { animation: none !important; }
 }
+
+/* ---------------------------------------------------------------------------
+   PRINTING the label + receipt sheet (src/components/PrintSlip.tsx).
+
+   The sheet is portalled into <body> as `.gd-print`; everything else in
+   <body> is hidden, and so is the toolbar. What is left is one A4 page with
+   no browser margins -- the sheet carries its own 12mm.
+   --------------------------------------------------------------------------- */
+@media print {
+  @page { size: A4; margin: 0; }
+  html, body { background: #fff !important; }
+  body > *:not(.gd-print) { display: none !important; }
+  .gd-print { position: static !important; overflow: visible !important; background: #fff !important; }
+  .gd-print .no-print { display: none !important; }
+  .gd-print .gd-a4 { box-shadow: none !important; break-inside: avoid; }
+  .gd-print, .gd-print * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

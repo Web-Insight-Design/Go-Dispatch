@@ -37,7 +37,9 @@ import {
   PanelLeftOpen,
   Undo2,
   ChevronUp,
-  HelpCircle
+  HelpCircle,
+  Plus,
+  Printer,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -66,6 +68,8 @@ import Tooltip from './Tooltip.js';
 import DateModal from './DateModal.js';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.js';
 import Sheet from './Sheet.js';
+import CounterBooking from './CounterBooking.js';
+import PrintSlip from './PrintSlip.js';
 import Tour, { tourSeen, markTourSeen } from './Tour.js';
 import type { TourStep } from './Tour.js';
 import { formatPhone } from '../phone.js';
@@ -280,6 +284,12 @@ export default function AdminDashboard({ token, user, onLogout }: AdminDashboard
     payments: Payment[];
   } | null>(null);
   const [loadingOrderDetails, setLoadingOrderDetails] = useState(false);
+
+  // Counter booking, and the label + receipt sheet it (or any weighed order)
+  // opens. Printing holds its own copy of the order so it survives the order
+  // sheet closing underneath it.
+  const [counterOpen, setCounterOpen] = useState(false);
+  const [printing, setPrinting] = useState<{ order: Order; payments: Payment[] } | null>(null);
 
   // Action input states inside Drawer
   const [statusNote, setStatusNote] = useState('');
@@ -1353,6 +1363,16 @@ export default function AdminDashboard({ token, user, onLogout }: AdminDashboard
                     moment anyone touches the console, so in practice it is
                     read by somebody looking at a screen they have not used
                     for a while -- who needs to know the board is not live. */}
+                {canWriteOrders && (
+                  <button
+                    onClick={() => setCounterOpen(true)}
+                    className="btn-aurora min-h-11 min-w-11 px-3 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span className="hidden sm:inline">New booking</span>
+                  </button>
+                )}
+
                 {liveRefreshPaused && (
                   <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap" role="status">
                     Updates paused
@@ -2581,6 +2601,26 @@ export default function AdminDashboard({ token, user, onLogout }: AdminDashboard
         );
       })()}
 
+      {counterOpen && token && (
+        <CounterBooking
+          token={token}
+          pricing={pricing}
+          canTakePayment={canRecordPayment}
+          onClose={() => setCounterOpen(false)}
+          onBooked={(order, paid) => {
+            setCounterOpen(false);
+            setPrinting({ order, payments: paid });
+            fetchOrders();
+            fetchStats();
+            if (paid.length) fetchPayments();
+          }}
+        />
+      )}
+
+      {printing && (
+        <PrintSlip order={printing.order} payments={printing.payments} onClose={() => setPrinting(null)} />
+      )}
+
       {/* ----------------- THE ORDER SCREEN -----------------
           One parcel, in a sheet that rises over the board. The board does not
           move while it is open and is exactly where it was when it closes.
@@ -2689,6 +2729,22 @@ export default function AdminDashboard({ token, user, onLogout }: AdminDashboard
                   {selectedOrderDetails.order.packageDescription}
                 </p>
               </div>
+
+              {/* Label + receipt. Only once weighed: a label carrying a
+                  guessed weight and an estimated price is a label that has to
+                  be reprinted. */}
+              {selectedOrderDetails.order.priceConfirmedAt ? (
+                <button
+                  onClick={() => setPrinting({ order: selectedOrderDetails.order, payments: selectedOrderDetails.payments })}
+                  className="w-full min-h-12 flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  <Printer className="h-4 w-4" /> Print label and receipt
+                </button>
+              ) : (
+                <p className="flex items-center gap-2 text-sm text-slate-400">
+                  <Printer className="h-4 w-4" /> Label and receipt print once it is weighed.
+                </p>
+              )}
 
               {/* ---------- WEIGH-IN ----------
                   The price on every other screen is an estimate until this
