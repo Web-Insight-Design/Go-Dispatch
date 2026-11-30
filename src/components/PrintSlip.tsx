@@ -94,6 +94,22 @@ export default function PrintSlip({ order, payments, onClose }: PrintSlipProps) 
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  /**
+   * The saved file is named after the parcel: "GD-4821-330 Kwabena Owusu".
+   *
+   * Browsers take the PDF's filename from the document title, so the title is
+   * ours while the sheet is open and goes back when it closes. Characters a
+   * Windows filename cannot hold are dropped rather than left to the browser.
+   */
+  useEffect(() => {
+    const before = document.title;
+    const name = order.recipientName.replace(/[\\/:*?"<>|.]/g, ' ').replace(/\s+/g, ' ').trim();
+    document.title = `${order.trackingCode} ${name}`.trim();
+    return () => {
+      document.title = before;
+    };
+  }, [order.trackingCode, order.recipientName]);
+
   const town = destinationTown(order);
   const weight = order.actualWeightKg ?? order.packageWeightKg;
   const weighed = order.actualWeightKg !== undefined;
@@ -164,13 +180,19 @@ export default function PrintSlip({ order, payments, onClose }: PrintSlipProps) 
           <div className="flex flex-col border-[0.7mm] border-black" style={{ height: '128mm' }}>
             <div className="flex items-center justify-between border-b-[0.7mm] border-black px-[5mm] py-[3mm]">
               <Wordmark size={15} />
-              {paid ? (
-                <span className="border-[0.6mm] border-black px-[2.5mm] py-[0.5mm] text-[15pt] font-black tracking-[0.12em]">PAID</span>
-              ) : (
-                <span className="text-right text-[9pt] font-bold leading-tight">
-                  RECIPIENT PAYS<br /><span className="font-mono text-[11pt]">{amount}</span>
+              {/* PAID is solid and UNPAID is outlined, so the two differ in
+                  shape and not only in two letters, on a black-only print. */}
+              <span className="flex items-center gap-[3mm]">
+                {!paid && (
+                  <span className="text-right text-[9pt] font-bold leading-tight">
+                    {order.payer === 'recipient' ? 'Recipient pays' : 'Sender pays'}<br />
+                    <span className="font-mono text-[11pt]">{amount}</span>
+                  </span>
+                )}
+                <span className={`border-[0.6mm] border-black px-[2.5mm] py-[0.5mm] text-[15pt] font-black tracking-[0.12em] ${paid ? 'bg-black text-white' : ''}`}>
+                  {paid ? 'PAID' : 'UNPAID'}
                 </span>
-              )}
+              </span>
             </div>
 
             <div className="flex min-h-0 flex-1">
