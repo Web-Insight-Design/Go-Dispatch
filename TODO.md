@@ -116,6 +116,16 @@ flyer. The console and the customer site have both had the mobile and type pass.
 
 ## P3 — Deferred, deliberately
 
+- [ ] **Document vault** — **L**
+  Every receipt generated or sent is saved automatically and can be found again
+  from the console. Today nothing is stored: the sheet is drawn from the live
+  order each time. Needs a saved copy per receipt of what it said at the time
+  (a reprint after a payment reads differently), and a record of who generated
+  or sent it. The browser does not tell us whether a print was completed or a
+  WhatsApp message sent, so "sent" can only mean the button was pressed unless
+  sending moves to the server. Holds customers' names and numbers: decide who
+  may open it and how long it is kept.
+
 - [ ] **Automated MoMo payments** — **L** — *parked by you*
   Manual recording works for launch. When automated: Paystack or Hubtel, and the
   critical part is a **signature-verified webhook** — confirmation must come from

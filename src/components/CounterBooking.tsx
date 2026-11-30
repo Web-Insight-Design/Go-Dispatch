@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { CheckCircle, Loader2 } from 'lucide-react';
 import Sheet from './Sheet.js';
 import type { Order, Payment, PricingConfig } from '../types.js';
@@ -30,6 +30,13 @@ interface CounterBookingProps {
   onBooked: (order: Order, payments: Payment[]) => void;
 }
 
+/** randomUUID needs a secure context, which a LAN address in dev is not. */
+function newKey(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 const field =
   'w-full min-h-12 rounded-2xl border border-slate-200/80 bg-white px-3.5 text-sm text-slate-900 outline-none focus:border-red-400 focus:ring-2 focus:ring-red-100 transition-colors';
 const label = 'block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5';
@@ -47,6 +54,9 @@ export default function CounterBooking({ token, pricing, canTakePayment, onClose
   const [payment, setPayment] = useState<CounterPayment>(canTakePayment ? 'momo' : 'recipient');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  // One key per opened form, not per press: every retry of this booking carries
+  // the same one. The form unmounts once it is booked, so the next is new.
+  const idempotencyKey = useRef(newKey());
 
   const towns = region ? townsIn(region) : [];
   const kg = Number(weight);
@@ -68,6 +78,7 @@ export default function CounterBooking({ token, pricing, canTakePayment, onClose
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
+          idempotencyKey: idempotencyKey.current,
           senderName,
           senderPhone,
           recipientName,

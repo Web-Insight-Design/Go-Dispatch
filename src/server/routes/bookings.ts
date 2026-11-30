@@ -332,9 +332,30 @@ bookingsRouter.post('/', publicWriteLimit, async (req, res) => {
 const COUNTER_PAYMENTS = ['cash', 'momo', 'recipient'] as const;
 type CounterPayment = (typeof COUNTER_PAYMENTS)[number];
 
+/** The counter booking a key already made, in the shape the form expects. */
+async function counterBookingFor(key: string) {
+  const found = await prisma.booking.findUnique({
+    where: { idempotencyKey: key },
+    include: {
+      orders: { include: { ...ORDER_RIDERS, payments: { orderBy: { createdAt: 'asc' } } } },
+    },
+  });
+  const order = found?.orders[0];
+  if (!order) return null;
+  return { success: true, order: serializeOrder(order), payments: order.payments.map(serializePayment) };
+}
+
 bookingsRouter.post('/counter', requireAdmin, requirePermission('orders:write'), async (req, res) => {
   const b = req.body ?? {};
   const admin = req.admin!;
+
+  // Pressing Book again after the connection dropped must not book, and
+  // charge, a second time. Same key and same two checks as the public form,
+  // and it is required: an unkeyed retry is exactly the case this is for.
+  const key = text(b.idempotencyKey, 64);
+  if (!key) return res.status(400).json({ error: 'Reload the console and try again' });
+  const already = await counterBookingFor(key);
+  if (already) return res.json(already);
 
   const senderName = text(b.senderName, LIMITS.name);
   const senderPhone = text(b.senderPhone, LIMITS.phone);
@@ -381,11 +402,25 @@ bookingsRouter.post('/counter', requireAdmin, requirePermission('orders:write'),
   const now = new Date();
   const paidNow = payment !== 'recipient';
 
-  const created = await prisma.$transaction(async (tx) => {
+  let created;
+  try {
+    created = await prisma.$transaction(async (tx) => {
+    const booking = await tx.booking.create({
+      data: {
+        reference: bookingReference(),
+        idempotencyKey: key,
+        senderName,
+        senderPhone: storablePhone(senderPhone),
+        pickupAddress: `${OFFICE_ADDRESS} (brought to the office)`,
+        scheduledPickupAt: now,
+      },
+    });
+
     const order = await withTrackingCode((trackingCode) =>
       tx.order.create({
         data: {
           trackingCode,
+          bookingId: booking.id,
           senderName,
           senderPhone: storablePhone(senderPhone),
           pickupAddress: `${OFFICE_ADDRESS} (brought to the office)`,
@@ -438,7 +473,15 @@ bookingsRouter.post('/counter', requireAdmin, requirePermission('orders:write'),
     }
 
     return order;
-  });
+    });
+  } catch (err) {
+    // Two presses in flight at once: the other one won, so answer with it.
+    if ((err as { code?: string })?.code === 'P2002') {
+      const winner = await counterBookingFor(key);
+      if (winner) return res.json(winner);
+    }
+    throw err;
+  }
 
   await runAutomations();
 
