@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import qrcode from 'qrcode-generator';
 import { Printer, Send, X } from 'lucide-react';
@@ -86,6 +86,14 @@ function Wordmark({ size = 14 }: { size?: number }) {
 }
 
 export default function PrintSlip({ order, payments, onClose }: PrintSlipProps) {
+  /**
+   * PAID or UNPAID is chosen by whoever prints, never worked out from the
+   * order, and nothing is chosen for them: the owner's decision. It changes
+   * the paper and the WhatsApp text only. It records no payment, which is why
+   * the toolbar says so when the choice disagrees with the order.
+   */
+  const [stamp, setStamp] = useState<'paid' | 'unpaid' | null>(null);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -113,7 +121,10 @@ export default function PrintSlip({ order, payments, onClose }: PrintSlipProps) 
   const town = destinationTown(order);
   const weight = order.actualWeightKg ?? order.packageWeightKg;
   const weighed = order.actualWeightKg !== undefined;
-  const paid = order.paymentStatus === 'paid';
+  const paid = stamp === 'paid';
+  const recordedPaid = order.paymentStatus === 'paid';
+  const disagrees = stamp !== null && paid !== recordedPaid;
+  const docTitle = stamp === 'unpaid' ? 'Bill' : 'Receipt';
   const settled = payments.filter((p) => p.status === 'success');
   const lastPaid = settled[settled.length - 1];
   const trackUrl = `${PUBLIC_ORIGIN}/t/${order.trackingCode}`;
@@ -123,7 +134,7 @@ export default function PrintSlip({ order, payments, onClose }: PrintSlipProps) 
   });
 
   const whatsappText = [
-    `GO DISPATCH receipt`,
+    `GO DISPATCH ${docTitle.toLowerCase()}`,
     `Tracking code: ${order.trackingCode}`,
     `To: ${order.recipientName}, ${town}`,
     `Weight: ${weight} kg`,
@@ -144,23 +155,47 @@ export default function PrintSlip({ order, payments, onClose }: PrintSlipProps) 
       <div className="no-print sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-3 shadow">
         <div className="min-w-0">
           <p className="font-mono text-sm font-semibold text-slate-900">{order.trackingCode}</p>
-          <p className="text-xs text-slate-500">Choose "Save as PDF" in the print dialog to download it.</p>
+          {stamp === null ? (
+            <p className="text-xs font-medium text-amber-700">Choose Paid or Unpaid to print or send.</p>
+          ) : disagrees ? (
+            <p className="text-xs font-medium text-amber-700" role="alert">
+              The order is recorded as {recordedPaid ? 'paid' : 'not paid'}. This changes the paper only, not the order.
+            </p>
+          ) : (
+            <p className="text-xs text-slate-500">Choose "Save as PDF" in the print dialog to download it.</p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-xl border border-slate-200 p-1" role="group" aria-label="Stamp on the label">
+            {(['paid', 'unpaid'] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={stamp === v}
+                onClick={() => setStamp(v)}
+                className={`min-h-9 rounded-lg px-4 text-sm font-semibold capitalize transition-colors cursor-pointer ${
+                  stamp === v ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
           <button
             onClick={() => window.print()}
-            className="btn-aurora flex min-h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold text-white cursor-pointer"
+            disabled={stamp === null}
+            className="btn-aurora flex min-h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Printer className="h-4 w-4" /> Print / Save PDF
           </button>
-          {whatsappHref && (
+          {whatsappHref && stamp !== null && (
             <a
               href={whatsappHref}
               target="_blank"
               rel="noopener noreferrer"
               className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
-              <Send className="h-4 w-4" /> Send receipt on WhatsApp
+              <Send className="h-4 w-4" /> Send {docTitle.toLowerCase()} on WhatsApp
             </a>
           )}
           <button
@@ -173,7 +208,7 @@ export default function PrintSlip({ order, payments, onClose }: PrintSlipProps) 
         </div>
       </div>
 
-      <div className="flex justify-center p-4 sm:p-8 print:p-0">
+      <div className="mx-auto w-max p-4 sm:p-8 print:p-0">
         <div className="gd-a4 bg-white text-black shadow-2xl flex flex-col" style={{ width: '210mm', height: '297mm', padding: '12mm' }}>
 
           {/* ---------- LABEL ---------- */}
@@ -182,6 +217,7 @@ export default function PrintSlip({ order, payments, onClose }: PrintSlipProps) 
               <Wordmark size={15} />
               {/* PAID is solid and UNPAID is outlined, so the two differ in
                   shape and not only in two letters, on a black-only print. */}
+              {stamp !== null && (
               <span className="flex items-center gap-[3mm]">
                 {!paid && (
                   <span className="text-right text-[9pt] font-bold leading-tight">
@@ -193,6 +229,7 @@ export default function PrintSlip({ order, payments, onClose }: PrintSlipProps) 
                   {paid ? 'PAID' : 'UNPAID'}
                 </span>
               </span>
+              )}
             </div>
 
             <div className="flex min-h-0 flex-1">
@@ -241,7 +278,7 @@ export default function PrintSlip({ order, payments, onClose }: PrintSlipProps) 
                 <p className="mt-[2mm] text-[9pt] text-neutral-600">{BRAND_TAGLINE} · {OFFICE_ADDRESS} · {CONTACT_PHONE}</p>
               </div>
               <div className="text-right">
-                <p className="text-[16pt] font-extrabold">Receipt</p>
+                <p className="text-[16pt] font-extrabold">{docTitle}</p>
                 <p className="font-mono text-[12pt] font-bold">{order.trackingCode}</p>
                 <p className="text-[9pt] text-neutral-600">{printedAt}</p>
               </div>
@@ -283,7 +320,7 @@ export default function PrintSlip({ order, payments, onClose }: PrintSlipProps) 
                         : ''}
                     </dd>
                   </div>
-                ) : (
+                ) : stamp === 'unpaid' && (
                   <p className="font-bold">
                     Not paid yet. Pay {amount} by MoMo to {CONTACT_PHONE} with reference{' '}
                     <span className="font-mono">{order.trackingCode}</span>.
