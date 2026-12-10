@@ -25,38 +25,38 @@
     "phones:normalise": "tsx scripts/normalise-phones.ts"
   },
   "dependencies": {
-    "@node-rs/argon2": "^2.1.0",
-    "@prisma/adapter-pg": "^7.9.1",
-    "@prisma/client": "^7.9.1",
-    "@tailwindcss/vite": "^4.1.14",
+    "@node-rs/argon2": "^2.2.2",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-react": "^5.0.4",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "lucide-react": "^0.546.0",
-    "pg": "^8.23.0",
+    "pg": "^8.23.1",
     "qrcode-generator": "1.4.4",
-    "react": "^19.0.1",
-    "react-dom": "^19.0.1",
-    "recharts": "^3.9.2"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
-    "@types/pg": "^8.21.0",
-    "@types/react": "^19.3.0",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "esbuild": "^0.25.0",
-    "prisma": "^7.9.1",
+    "esbuild": "^0.28.2",
+    "prisma": "^7.10.1",
     "tailwindcss": "^4.1.14",
-    "tsx": "^4.21.0",
+    "tsx": "^4.23.15",
     "typescript": "~5.8.2",
     "vite": "^6.2.3"
   },
   "_optionalDependencies": "The Linux builds of four native toolchain packages, named here so they cannot be left out. Each of rollup, esbuild, lightningcss and tailwind oxide ships its compiled binary as a per-platform optional dependency, and npm writes into package-lock.json only the ones the machine it ran on actually installed. A lockfile generated on Windows therefore names four Windows binaries and no Linux ones, and npm ci on a Linux CI box installs exactly that and fails at the first bundle. Declaring them at the root forces them into the lockfile on every platform. Versions must track the host packages above.",
   "optionalDependencies": {
-    "@esbuild/linux-x64": "0.25.12",
-    "@rollup/rollup-linux-x64-gnu": "4.62.2",
-    "@tailwindcss/oxide-linux-x64-gnu": "4.3.3",
-    "lightningcss-linux-x64-gnu": "1.32.0"
+    "@esbuild/linux-x64": "0.28.2",
+    "@rollup/rollup-linux-x64-gnu": "4.70.0",
+    "@tailwindcss/oxide-linux-x64-gnu": "4.3.5",
+    "lightningcss-linux-x64-gnu": "1.33.0"
   }
 }
